@@ -206,7 +206,7 @@ input,textarea{width:100%;margin-bottom:10px;}
     <h4>출석 로그</h4>
     <div id="m_logs"></div>
 
-    <button onclick="openCalModal(currentId)">📅 출석달력</button>
+    <button onclick="openCalModal(window._calId)">📅 출석달력</button>
     <button onclick="saveStudent()">저장</button>
     <button onclick="deleteStudent()">삭제</button>
     <button onclick="closeModal()">닫기</button>
@@ -266,6 +266,7 @@ const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 
 let data={}, currentId=null, isAdmin=false;
+window._getCurrentId=function(){ return currentId; }
 
 const ding = new Audio("https://key28me-maker.github.io/student-attendence/dingdong.mp3");
 
@@ -500,6 +501,7 @@ window.openModal=function(id){
   }
 
   currentId=id;
+  window._calId=id;
   const s=data[id];
 
   document.getElementById("m_name").value=s.name||"";
