@@ -347,10 +347,11 @@ window.pinClear=function(){
 }
 
 // 달력
-let calLogs={}, calYear=0, calMonth=0, calStudentName="";
+let calLogs={}, calYear=0, calMonth=0, calStudentName="", calCurrentId=null;
 
 window.openCalModal=function(id){
   const s=data[id];
+  calCurrentId=id;
   calLogs=s.logs||{};
   calStudentName=s.name||"";
   const now=new Date();
@@ -359,6 +360,26 @@ window.openCalModal=function(id){
   document.getElementById("calTitle").textContent=calStudentName+"님 출석 달력";
   renderCal();
   document.getElementById("calModal").style.display="block";
+}
+
+window.toggleAttend=function(dateStr){
+  if(!isAdmin || !calCurrentId) return;
+  const s=data[calCurrentId];
+  if(s.logs && s.logs[dateStr]){
+    // 출석 취소 → 횟수 +1 복구
+    if(confirm(dateStr+" 출석을 취소할까요?")){
+      remove(ref(db,"students/"+calCurrentId+"/logs/"+dateStr));
+      update(ref(db,"students/"+calCurrentId),{count:s.count+1});
+    }
+  } else {
+    // 출석 추가 → 횟수 -1
+    if(confirm(dateStr+" 출석을 추가할까요?")){
+      update(ref(db,"students/"+calCurrentId),{
+        count:s.count-1,
+        ["logs/"+dateStr]:true
+      });
+    }
+  }
 }
 
 window.closeCalModal=function(e){
@@ -380,7 +401,7 @@ function renderCal(){
   // 이번달 출석 횟수
   const monthKey=calYear+"-"+String(calMonth+1).padStart(2,"0");
   const monthCount=Object.keys(calLogs).filter(d=>d.startsWith(monthKey)).length;
-  document.getElementById("calSubtitle").textContent="이번달 출석: "+monthCount+"회";
+  document.getElementById("calSubtitle").textContent="이번달 출석: "+monthCount+"회"+(isAdmin?" (날짜 눌러서 추가/취소)":"");
 
   const grid=document.getElementById("calGrid");
   grid.innerHTML="";
@@ -668,6 +689,11 @@ function render(){
 // 데이터 실시간 구독
 onValue(ref(db,"students"),snap=>{
   data=snap.val()||{};
+  // 달력 열려있으면 실시간 갱신
+  if(calCurrentId && document.getElementById("calModal").style.display==="block"){
+    calLogs=data[calCurrentId]?.logs||{};
+    renderCal();
+  }
   render();
 });
 
