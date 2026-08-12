@@ -351,8 +351,10 @@ window.pinClear=function(){
 let calLogs={}, calYear=0, calMonth=0, calStudentName="", calCurrentId=null;
 
 window.openCalModal=function(id){
+  if(!id || !data[id]) return;
   const s=data[id];
   calCurrentId=id;
+  window._calCurrentId=id;  // window에도 노출
   calLogs=s.logs||{};
   calStudentName=s.name||"";
   const now=new Date();
@@ -364,7 +366,9 @@ window.openCalModal=function(id){
 }
 
 window.toggleAttend=function(dateStr){
-  if(!isAdmin || !calCurrentId) return;
+  const cid = calCurrentId || window._calCurrentId;
+  if(!isAdmin || !cid) return;
+  calCurrentId = cid;
   const s=data[calCurrentId];
   if(s.logs && s.logs[dateStr]){
     // 출석 취소 → 횟수 +1 복구
