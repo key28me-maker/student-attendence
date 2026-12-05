@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -64,6 +63,18 @@ h1{text-align:center;}
 }
 
 input,textarea{width:100%;margin-bottom:10px;}
+
+/* 요일 선택 버튼 */
+.dayBtns{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;}
+.dayBtn{
+  padding:6px 10px;
+  border:1px solid #ccc;
+  border-radius:8px;
+  cursor:pointer;
+  background:#f9f9f9;
+  font-size:0.95em;
+}
+.dayBtn.on{background:#9fbfaf;color:#fff;border-color:#9fbfaf;}
 
 /* 숫자패드 모달 */
 #pinModal{
@@ -141,13 +152,21 @@ input,textarea{width:100%;margin-bottom:10px;}
   font-size:0.85em;
   border-radius:50%;
   cursor:default;
+  position:relative;
 }
 .calCell.attended{background:#9fbfaf;color:#fff;font-weight:bold;}
+.calCell.classDay{background:#e8f5e9;}      /* 수업 요일 - 연초록 */
 .calCell.today{border:2px solid #9fbfaf;}
 .calCell.empty{visibility:hidden;}
+.calCell.clickable{cursor:pointer;}
+.calCell.clickable:active{opacity:0.7;}
+.calLegend{display:flex;gap:10px;justify-content:center;margin-top:10px;font-size:0.75em;color:#666;}
+.calLegend span{display:flex;align-items:center;gap:4px;}
+.dot-attended{width:10px;height:10px;border-radius:50%;background:#9fbfaf;display:inline-block;}
+.dot-classday{width:10px;height:10px;border-radius:50%;background:#e8f5e9;border:1px solid #aaa;display:inline-block;}
 .calClose{margin-top:14px;background:#eee;border:none;border-radius:10px;padding:8px 24px;cursor:pointer;font-size:0.95em;}
 
-/* 문자 버튼: 남은일수에 따라 색 구분 */
+/* 문자 버튼 */
 .smsBtn{
   color:#fff;
   border:none;
@@ -156,9 +175,9 @@ input,textarea{width:100%;margin-bottom:10px;}
   padding:6px 14px;
   cursor:pointer;
 }
-.smsBtn.warn30{background:#4caf50;}  /* 30일 이하 - 초록 */
-.smsBtn.warn15{background:#ffa500;}  /* 15일 이하 - 주황 */
-.smsBtn.warn7 {background:#ff4444;}  /* 7일 이하  - 빨강 */
+.smsBtn.warn30{background:#4caf50;}
+.smsBtn.warn15{background:#ffa500;}
+.smsBtn.warn7 {background:#ff4444;}
 
 .excelBtn{background:#217346;color:#fff;border:none;border-radius:8px;padding:6px 14px;cursor:pointer;margin-top:8px;}
 </style>
@@ -196,6 +215,17 @@ input,textarea{width:100%;margin-bottom:10px;}
     금액 <input id="m_price" type="number">
     메모 <textarea id="m_memo"></textarea>
 
+    <div style="margin-bottom:6px;font-size:0.95em;">수업 요일</div>
+    <div class="dayBtns" id="dayBtns">
+      <button class="dayBtn" data-day="0" onclick="toggleDay(0)">일</button>
+      <button class="dayBtn" data-day="1" onclick="toggleDay(1)">월</button>
+      <button class="dayBtn" data-day="2" onclick="toggleDay(2)">화</button>
+      <button class="dayBtn" data-day="3" onclick="toggleDay(3)">수</button>
+      <button class="dayBtn" data-day="4" onclick="toggleDay(4)">목</button>
+      <button class="dayBtn" data-day="5" onclick="toggleDay(5)">금</button>
+      <button class="dayBtn" data-day="6" onclick="toggleDay(6)">토</button>
+    </div>
+
     <h4>💰 결제 추가</h4>
     <input id="payInput" type="number">
     <button onclick="addPayment()">추가</button>
@@ -225,6 +255,10 @@ input,textarea{width:100%;margin-bottom:10px;}
       <button onclick="calMove(1)">▶</button>
     </div>
     <div class="calGrid" id="calGrid"></div>
+    <div class="calLegend">
+      <span><i class="dot-attended"></i> 출석</span>
+      <span><i class="dot-classday"></i> 수업일</span>
+    </div>
     <button class="calClose" onclick="closeCalModal()">닫기</button>
   </div>
 </div>
@@ -266,7 +300,7 @@ const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 
 let data={}, currentId=null, isAdmin=false;
-window._getCurrentId=function(){ return currentId; }
+let selectedDays = []; // 수업 요일 (0=일 ~ 6=토)
 
 const ding = new Audio("https://key28me-maker.github.io/student-attendence/dingdong.mp3");
 
@@ -285,9 +319,7 @@ window.addStudent=function(){
   const countVal = Number(document.getElementById("s_count").value);
   const daysVal  = Number(document.getElementById("s_days").value) || 30;
   const phoneVal = document.getElementById("s_phone").value.trim();
-
   if(!nameVal) return alert("이름을 입력해주세요.");
-
   const newRef=push(ref(db,"students"));
   set(newRef,{
     name:nameVal,
@@ -297,23 +329,36 @@ window.addStudent=function(){
     start:Date.now(),
     memo:"",
     price:0,
+    classDays:[],
     logs:{},
     payments:{}
   });
-
   document.getElementById("s_name").value="";
   document.getElementById("s_count").value="";
   document.getElementById("s_days").value="30";
   document.getElementById("s_phone").value="";
 }
 
-// 출석 — 핀번호 확인 후 처리
-let pinTargetId=null;
-let pinValue="";
+// 수업 요일 토글
+window.toggleDay=function(day){
+  const idx=selectedDays.indexOf(day);
+  if(idx===-1) selectedDays.push(day);
+  else selectedDays.splice(idx,1);
+  renderDayBtns();
+}
+
+function renderDayBtns(){
+  document.querySelectorAll(".dayBtn").forEach(btn=>{
+    const d=Number(btn.dataset.day);
+    btn.classList.toggle("on", selectedDays.includes(d));
+  });
+}
+
+// 출석 — 관리자: 바로 / 학생: 핀번호
+let pinTargetId=null, pinValue="";
 
 window.attend=function(id){
   if(isAdmin){
-    // 관리자는 바로 출석
     const s=data[id];
     ding.currentTime=0;
     ding.play();
@@ -334,61 +379,53 @@ window.pinInput=function(num){
   if(pinValue.length>=4) return;
   pinValue+=num;
   updatePinDisplay();
-  if(pinValue.length===4) setTimeout(checkPin, 150);
+  if(pinValue.length===4) setTimeout(checkPin,150);
+}
+window.pinDelete=function(){ pinValue=pinValue.slice(0,-1); updatePinDisplay(); }
+window.pinClear=function(){ pinValue=""; updatePinDisplay(); }
+window.closePinModal=function(){
+  document.getElementById("pinModal").style.display="none";
+  pinValue=""; pinTargetId=null;
+}
+function updatePinDisplay(){
+  document.getElementById("pinDisplay").textContent=pinValue.padEnd(4,"-").split("").join(" ");
+}
+function checkPin(){
+  const s=data[pinTargetId];
+  const last4=(s.phone||"").replace(/\D/g,"").slice(-4);
+  if(pinValue===last4){
+    ding.currentTime=0; ding.play();
+    const today=new Date().toISOString().slice(0,10);
+    update(ref(db,"students/"+pinTargetId),{
+      count:s.count-1,
+      ["logs/"+today]:true
+    });
+    closePinModal();
+  } else {
+    document.getElementById("pinDisplay").textContent="틀렸어요!";
+    setTimeout(()=>{ pinValue=""; updatePinDisplay(); },800);
+  }
 }
 
-window.pinDelete=function(){
-  pinValue=pinValue.slice(0,-1);
-  updatePinDisplay();
-}
-
-window.pinClear=function(){
-  pinValue="";
-  updatePinDisplay();
-}
-
-// 달력
-let calLogs={}, calYear=0, calMonth=0, calStudentName="", calCurrentId=null;
+// ── 달력 ──
+let calId=null, calLogs={}, calClassDays=[], calYear=0, calMonth=0;
 
 window.openCalModal=function(id){
-  if(!id || !data[id]) return;
+  if(!id||!data[id]) return;
+  calId=id;
   const s=data[id];
-  calCurrentId=id;
-  window._calCurrentId=id;  // window에도 노출
   calLogs=s.logs||{};
-  calStudentName=s.name||"";
+  calClassDays=s.classDays||[];
   const now=new Date();
   calYear=now.getFullYear();
   calMonth=now.getMonth();
-  document.getElementById("calTitle").textContent=calStudentName+"님 출석 달력";
+  document.getElementById("calTitle").textContent=(s.name||"")+"님 출석 달력";
   renderCal();
   document.getElementById("calModal").style.display="block";
 }
 
-window.toggleAttend=function(dateStr){
-  const cid = calCurrentId || window._calCurrentId;
-  if(!isAdmin || !cid) return;
-  calCurrentId = cid;
-  const s=data[calCurrentId];
-  if(s.logs && s.logs[dateStr]){
-    // 출석 취소 → 횟수 +1 복구
-    if(confirm(dateStr+" 출석을 취소할까요?")){
-      remove(ref(db,"students/"+calCurrentId+"/logs/"+dateStr));
-      update(ref(db,"students/"+calCurrentId),{count:s.count+1});
-    }
-  } else {
-    // 출석 추가 → 횟수 -1
-    if(confirm(dateStr+" 출석을 추가할까요?")){
-      update(ref(db,"students/"+calCurrentId),{
-        count:s.count-1,
-        ["logs/"+dateStr]:true
-      });
-    }
-  }
-}
-
 window.closeCalModal=function(e){
-  if(e && e.target!==document.getElementById("calModal")) return;
+  if(e&&e.target!==document.getElementById("calModal")) return;
   document.getElementById("calModal").style.display="none";
 }
 
@@ -400,22 +437,18 @@ window.calMove=function(dir){
 }
 
 function renderCal(){
-  const label=calYear+"년 "+(calMonth+1)+"월";
-  document.getElementById("calMonthLabel").textContent=label;
-
-  // 이번달 출석 횟수
   const monthKey=calYear+"-"+String(calMonth+1).padStart(2,"0");
   const monthCount=Object.keys(calLogs).filter(d=>d.startsWith(monthKey)).length;
-  document.getElementById("calSubtitle").textContent="이번달 출석: "+monthCount+"회"+(isAdmin?" (날짜 눌러서 추가/취소)":"");
+  document.getElementById("calMonthLabel").textContent=calYear+"년 "+(calMonth+1)+"월";
+  document.getElementById("calSubtitle").textContent=
+    "이번달 출석: "+monthCount+"회"+(isAdmin?" · 날짜 눌러 추가/취소":"");
 
   const grid=document.getElementById("calGrid");
   grid.innerHTML="";
 
-  const days=["일","월","화","수","목","금","토"];
-  days.forEach(d=>{
+  ["일","월","화","수","목","금","토"].forEach(d=>{
     const el=document.createElement("div");
-    el.className="calDay";
-    el.textContent=d;
+    el.className="calDay"; el.textContent=d;
     grid.appendChild(el);
   });
 
@@ -431,83 +464,71 @@ function renderCal(){
 
   for(let d=1;d<=lastDate;d++){
     const dateStr=calYear+"-"+String(calMonth+1).padStart(2,"0")+"-"+String(d).padStart(2,"0");
+    const dow=new Date(calYear,calMonth,d).getDay(); // 요일 (0=일)
     const el=document.createElement("div");
     el.className="calCell";
     el.textContent=d;
-    if(calLogs[dateStr]) el.classList.add("attended");
+
+    const isAttended=calLogs[dateStr];
+    const isClassDay=calClassDays.includes(dow);
+
+    if(isAttended) el.classList.add("attended");
+    else if(isClassDay) el.classList.add("classDay");
     if(dateStr===today) el.classList.add("today");
+
+    if(isAdmin){
+      el.classList.add("clickable");
+      el.addEventListener("click", makeToggleHandler(dateStr, isAttended));
+    }
     grid.appendChild(el);
   }
 }
 
-window.closePinModal=function(){
-  document.getElementById("pinModal").style.display="none";
-  pinValue="";
-  pinTargetId=null;
+// 클로저로 각 날짜의 핸들러 생성
+function makeToggleHandler(dateStr, isAttended){
+  return function(){
+    const s=data[calId];
+    if(!s) return;
+    if(isAttended){
+      if(confirm(dateStr+" 출석을 취소할까요?")){
+        remove(ref(db,"students/"+calId+"/logs/"+dateStr));
+        update(ref(db,"students/"+calId),{count:(s.count||0)+1});
+      }
+    } else {
+      if(confirm(dateStr+" 출석을 추가할까요?")){
+        update(ref(db,"students/"+calId),{
+          count:(s.count||0)-1,
+          ["logs/"+dateStr]:true
+        });
+      }
+    }
+  };
 }
 
-function updatePinDisplay(){
-  const el=document.getElementById("pinDisplay");
-  el.textContent=pinValue.padEnd(4,"-").split("").join(" ");
-}
-
-function checkPin(){
-  const s=data[pinTargetId];
-  const phone=s.phone||"";
-  const last4=phone.replace(/\D/g,"").slice(-4);
-
-  if(pinValue===last4){
-    ding.currentTime=0;
-    ding.play();
-    const today=new Date().toISOString().slice(0,10);
-    update(ref(db,"students/"+pinTargetId),{
-      count:s.count-1,
-      ["logs/"+today]:true
-    });
-    closePinModal();
-  } else {
-    document.getElementById("pinDisplay").textContent="틀렸어요!";
-    setTimeout(()=>{
-      pinValue="";
-      updatePinDisplay();
-    }, 800);
-  }
-}
-
-// 문자 전송 — 상황별 멘트 4가지
+// 문자 전송
 window.sendSMS=function(id){
   const s=data[id];
   if(!s) return;
-
-  const remain=(s.start && s.days)
-    ? Math.ceil((s.start+s.days*86400000-Date.now())/86400000)
-    : null;
-
+  const remain=(s.start&&s.days)?Math.ceil((s.start+s.days*86400000-Date.now())/86400000):null;
   let msg="";
   if(s.count<=0){
     msg=`${s.name}님 안녕하세요 유월화실입니다. 수강권이 모두 소진되었습니다. 그림실력이 도망가기전에 꼭 다시 뵈어요!♥^ㅁ^`;
-  } else if(remain!==null && remain<=7){
+  } else if(remain!==null&&remain<=7){
     msg=`${s.name}님 안녕하세요 유월화실입니다. 수강권이 ${s.count}회, 수강기간 ${remain}일 남았습니다. 수강권 소진 전 방문부탁드립니다♥`;
-  } else if(remain!==null && remain<=15){
+  } else if(remain!==null&&remain<=15){
     msg=`${s.name}님 안녕하세요 유월화실입니다. 수강권이 ${s.count}회, 수강기간 ${remain}일 남았습니다^^ 빠른 시일내 방문 부탁드립니다♥`;
   } else {
     msg=`${s.name}님 안녕하세요 유월화실입니다. 수강권이 ${s.count}회, 수강기간이 ${remain}일 남았습니다^^ 편한 시간에 방문 부탁드립니다♥`;
   }
-
   location.href=`sms:${s.phone}?body=${encodeURIComponent(msg)}`;
 }
 
 // 모달 열기
 window.openModal=function(id){
-  if(!isAdmin){
-    openCalModal(id);
-    return;
-  }
-
+  if(!isAdmin){ openCalModal(id); return; }
   currentId=id;
   window._calId=id;
   const s=data[id];
-
   document.getElementById("m_name").value=s.name||"";
   document.getElementById("m_phone").value=s.phone||"";
   document.getElementById("m_count").value=s.count||0;
@@ -515,19 +536,19 @@ window.openModal=function(id){
   const remainDays=(s.start&&s.days)?Math.ceil((s.start+s.days*86400000-Date.now())/86400000):0;
   document.getElementById("m_days").value=remainDays;
   document.getElementById("m_memo").value=s.memo||"";
-
+  // 수업 요일 불러오기
+  selectedDays=[...(s.classDays||[])];
+  renderDayBtns();
   renderLogs(s);
   renderPayments(s);
-
   document.getElementById("modal").style.display="block";
 }
 
-// 닫기
-window.closeModal=function(){
+window.closeModal=function(e){
+  if(e&&e.target!==document.getElementById("modal")) return;
   document.getElementById("modal").style.display="none";
 }
 
-// 저장
 window.saveStudent=function(){
   const newRemain=Number(document.getElementById("m_days").value);
   update(ref(db,"students/"+currentId),{
@@ -537,43 +558,30 @@ window.saveStudent=function(){
     price:Number(document.getElementById("m_price").value),
     memo:document.getElementById("m_memo").value,
     start:Date.now(),
-    days:newRemain
+    days:newRemain,
+    classDays:selectedDays
   });
   closeModal();
 }
 
-// 삭제
 window.deleteStudent=function(){
-  if(confirm("삭제?")){
-    remove(ref(db,"students/"+currentId));
-    closeModal();
-  }
+  if(confirm("삭제?")){ remove(ref(db,"students/"+currentId)); closeModal(); }
 }
 
-// 결제 추가
 window.addPayment=function(){
   const amount=Number(document.getElementById("payInput").value);
   if(!amount) return;
-
   const key=push(ref(db,"students/"+currentId+"/payments")).key;
-  update(ref(db,"students/"+currentId+"/payments/"+key),{
-    amount,
-    date:Date.now()
-  });
-
+  update(ref(db,"students/"+currentId+"/payments/"+key),{amount,date:Date.now()});
   document.getElementById("payInput").value="";
 }
 
-window.delPay=function(k){
-  remove(ref(db,"students/"+currentId+"/payments/"+k));
-}
+window.delPay=function(k){ remove(ref(db,"students/"+currentId+"/payments/"+k)); }
 
 window.delLog=function(date){
   if(confirm(date+" 출석 기록을 삭제할까요?")){
     remove(ref(db,"students/"+currentId+"/logs/"+date));
-    // 횟수 1 복구
-    const s=data[currentId];
-    update(ref(db,"students/"+currentId),{count:s.count+1});
+    update(ref(db,"students/"+currentId),{count:(data[currentId].count||0)+1});
   }
 }
 
@@ -582,8 +590,7 @@ function renderPayments(s){
   el.innerHTML="";
   if(s.payments){
     Object.entries(s.payments).forEach(([k,p])=>{
-      el.innerHTML+=`${new Date(p.date).toLocaleDateString()} ${p.amount}원
-        <button onclick="delPay('${k}')">❌</button><br>`;
+      el.innerHTML+=`${new Date(p.date).toLocaleDateString()} ${p.amount}원 <button onclick="delPay('${k}')">❌</button><br>`;
     });
   }
 }
@@ -598,32 +605,22 @@ function renderLogs(s){
   }
 }
 
-// 월매출
 function calcMonthTotal(){
   let total=0;
   const now=new Date();
   Object.values(data).forEach(s=>{
-    if(s.payments){
-      Object.values(s.payments).forEach(p=>{
-        const d=new Date(p.date);
-        if(d.getMonth()===now.getMonth() && d.getFullYear()===now.getFullYear()){
-          total+=p.amount;
-        }
-      });
-    }
+    if(s.payments) Object.values(s.payments).forEach(p=>{
+      const d=new Date(p.date);
+      if(d.getMonth()===now.getMonth()&&d.getFullYear()===now.getFullYear()) total+=p.amount;
+    });
   });
   if(isAdmin) document.getElementById("monthTotal").innerText=total;
 }
 
-// 엑셀 다운로드
 window.downloadExcel=function(){
   const wb=XLSX.utils.book_new();
-
-  // 시트1: 출석 로그
   const allDates=new Set();
-  Object.values(data).forEach(s=>{
-    if(s.logs) Object.keys(s.logs).forEach(d=>allDates.add(d));
-  });
+  Object.values(data).forEach(s=>{ if(s.logs) Object.keys(s.logs).forEach(d=>allDates.add(d)); });
   const sortedDates=Array.from(allDates).sort();
   const logRows=[["이름",...sortedDates]];
   Object.values(data).forEach(s=>{
@@ -635,48 +632,34 @@ window.downloadExcel=function(){
   ws1["!cols"]=[{wch:12},...sortedDates.map(()=>({wch:12}))];
   XLSX.utils.book_append_sheet(wb,ws1,"출석 로그");
 
-  // 시트2: 학생 현황
   const now=Date.now();
-  const statusRows=[["이름","남은 횟수","남은 일수","전화번호","메모"]];
+  const statusRows=[["이름","남은 횟수","남은 일수","수업요일","전화번호","메모"]];
+  const dayNames=["일","월","화","수","목","금","토"];
   Object.values(data).forEach(s=>{
-    const remain=(s.start&&s.days)
-      ?Math.ceil((s.start+s.days*86400000-now)/86400000)
-      :"-";
-    statusRows.push([s.name||"",s.count||0,remain,s.phone||"",s.memo||""]);
+    const remain=(s.start&&s.days)?Math.ceil((s.start+s.days*86400000-now)/86400000):"-";
+    const days=(s.classDays||[]).map(d=>dayNames[d]).join(",");
+    statusRows.push([s.name||"",s.count||0,remain,days,s.phone||"",s.memo||""]);
   });
   const ws2=XLSX.utils.aoa_to_sheet(statusRows);
-  ws2["!cols"]=[{wch:12},{wch:10},{wch:10},{wch:16},{wch:24}];
+  ws2["!cols"]=[{wch:12},{wch:10},{wch:10},{wch:12},{wch:16},{wch:24}];
   XLSX.utils.book_append_sheet(wb,ws2,"학생 현황");
 
-  const dateStr=new Date().toISOString().slice(0,10);
-  XLSX.writeFile(wb,`출석부_${dateStr}.xlsx`);
+  XLSX.writeFile(wb,`출석부_${new Date().toISOString().slice(0,10)}.xlsx`);
 }
 
-// 화면 렌더링
 function render(){
   const listEl=document.getElementById("list");
   listEl.innerHTML="";
-
   Object.entries(data).sort((a,b)=>(a[1].name||'').localeCompare(b[1].name||'','ko')).forEach(([id,s])=>{
     let remain="-";
-    if(s.start&&s.days){
-      remain=Math.ceil((s.start+s.days*86400000-Date.now())/86400000);
-    }
-
-    // 문자 버튼: 필요한 학생에게만 표시
+    if(s.start&&s.days) remain=Math.ceil((s.start+s.days*86400000-Date.now())/86400000);
     let smsBtn="";
     if(isAdmin){
-      if(s.count<=0){
-        smsBtn=`<button class="smsBtn warn7" onclick="sendSMS('${id}')">📩 문자</button>`;
-      } else if(remain!=="-" && remain<=7){
-        smsBtn=`<button class="smsBtn warn7" onclick="sendSMS('${id}')">📩 문자</button>`;
-      } else if(remain!=="-" && remain<=15){
-        smsBtn=`<button class="smsBtn warn15" onclick="sendSMS('${id}')">📩 문자</button>`;
-      } else if(remain!=="-" && remain<=30){
-        smsBtn=`<button class="smsBtn warn30" onclick="sendSMS('${id}')">📩 문자</button>`;
-      }
+      if(s.count<=0) smsBtn=`<button class="smsBtn warn7" onclick="sendSMS('${id}')">📩 문자</button>`;
+      else if(remain!=="-"&&remain<=7) smsBtn=`<button class="smsBtn warn7" onclick="sendSMS('${id}')">📩 문자</button>`;
+      else if(remain!=="-"&&remain<=15) smsBtn=`<button class="smsBtn warn15" onclick="sendSMS('${id}')">📩 문자</button>`;
+      else if(remain!=="-"&&remain<=30) smsBtn=`<button class="smsBtn warn30" onclick="sendSMS('${id}')">📩 문자</button>`;
     }
-
     listEl.innerHTML+=`
       <div class="card">
         <div class="name" onclick="openModal('${id}')">${s.name}</div>
@@ -685,38 +668,31 @@ function render(){
           <button onclick="attend('${id}')">출석</button>
           ${smsBtn}
         </div>
-      </div>
-    `;
+      </div>`;
   });
-
   calcMonthTotal();
 }
 
-// 데이터 실시간 구독
 onValue(ref(db,"students"),snap=>{
   data=snap.val()||{};
   // 달력 열려있으면 실시간 갱신
-  if(calCurrentId && document.getElementById("calModal").style.display==="block"){
-    calLogs=data[calCurrentId]?.logs||{};
+  if(calId&&document.getElementById("calModal").style.display==="block"){
+    calLogs=data[calId]?.logs||{};
+    calClassDays=data[calId]?.classDays||[];
     renderCal();
   }
   render();
 });
 
-// 매 시간 정각에 알림 소리
-const timerAudio = new Audio("https://raw.githubusercontent.com/key28me-maker/student-attendence/main/benkirb-shine-11-268907.mp3");
-
+// 매 시간 정각 알림
+const timerAudio=new Audio("https://raw.githubusercontent.com/key28me-maker/student-attendence/main/benkirb-shine-11-268907.mp3");
 function scheduleHourlyAlarm(){
-  const now = new Date();
-  const msUntilNextHour = (60 - now.getMinutes()) * 60 * 1000 - now.getSeconds() * 1000 - now.getMilliseconds();
+  const now=new Date();
+  const msUntilNextHour=(60-now.getMinutes())*60*1000-now.getSeconds()*1000-now.getMilliseconds();
   setTimeout(()=>{
-    timerAudio.currentTime=0;
-    timerAudio.play();
-    setInterval(()=>{
-      timerAudio.currentTime=0;
-      timerAudio.play();
-    }, 60 * 60 * 1000); // 이후 매 1시간마다
-  }, msUntilNextHour);
+    timerAudio.currentTime=0; timerAudio.play();
+    setInterval(()=>{ timerAudio.currentTime=0; timerAudio.play(); },60*60*1000);
+  },msUntilNextHour);
 }
 scheduleHourlyAlarm();
 
