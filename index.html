@@ -342,3 +342,271 @@ window.closeCalModal=function(e){
 }
 
 window.calMove=function(dir){
+  calMonth+=dir;
+  if(calMonth<0){calMonth=11;calYear--;}
+  if(calMonth>11){calMonth=0;calYear++;}
+  renderCal();
+}
+
+function renderCal(){
+  const monthKey=calYear+"-"+String(calMonth+1).padStart(2,"0");
+  const monthCount=Object.keys(calLogs).filter(d=>d.startsWith(monthKey)).length;
+  document.getElementById("calMonthLabel").textContent=calYear+"년 "+(calMonth+1)+"월";
+  document.getElementById("calSubtitle").textContent=
+    "이번달 출석: "+monthCount+"회"+(isAdmin?" · 날짜 눌러 출석/결제 수정":"");
+
+  const grid=document.getElementById("calGrid");
+  grid.innerHTML="";
+
+  ["일","월","화","수","목","금","토"].forEach(d=>{
+    const el=document.createElement("div");
+    el.className="calDay"; el.textContent=d;
+    grid.appendChild(el);
+  });
+
+  const firstDay=new Date(calYear,calMonth,1).getDay();
+  const lastDate=new Date(calYear,calMonth+1,0).getDate();
+  const today=new Date().toISOString().slice(0,10);
+
+  for(let i=0;i<firstDay;i++){
+    const el=document.createElement("div");
+    el.className="calCell empty";
+    grid.appendChild(el);
+  }
+
+  for(let d=1;d<=lastDate;d++){
+    const dateStr=calYear+"-"+String(calMonth+1).padStart(2,"0")+"-"+String(d).padStart(2,"0");
+    const el=document.createElement("div");
+    el.className="calCell";
+    el.textContent=d;
+
+    const isAttended=!!calLogs[dateStr];
+    const isPay=!!calPayDays[dateStr];
+
+    if(isAttended&&isPay) el.classList.add("attendedAndPay");
+    else if(isAttended) el.classList.add("attended");
+    else if(isPay) el.classList.add("payDay");
+    if(dateStr===today) el.classList.add("today");
+
+    if(isAdmin){
+      el.classList.add("clickable");
+      el.addEventListener("click", makeHandler(dateStr, isAttended, isPay));
+    }
+    grid.appendChild(el);
+  }
+}
+
+function makeHandler(dateStr, isAttended, isPay){
+  return function(){
+    const s=data[calId]; if(!s) return;
+    let msg="["+dateStr+"]\n\n어떤 항목을 수정할까요?\n\n";
+    msg+="1 → 출석 "+(isAttended?"취소":"추가")+"\n";
+    msg+="2 → 결제일 "+(isPay?"삭제":"추가");
+    const choice=prompt(msg);
+    if(!choice) return;
+
+    if(choice.trim()==="1"){
+      if(isAttended){
+        if(confirm(dateStr+" 출석을 취소할까요?")){
+          remove(ref(db,"students/"+calId+"/logs/"+dateStr));
+          update(ref(db,"students/"+calId),{count:(s.count||0)+1});
+        }
+      } else {
+        if(confirm(dateStr+" 출석을 추가할까요?")){
+          update(ref(db,"students/"+calId),{
+            count:(s.count||0)-1,
+            ["logs/"+dateStr]:true
+          });
+        }
+      }
+    } else if(choice.trim()==="2"){
+      if(isPay){
+        if(confirm(dateStr+" 결제 기록을 삭제할까요?")){
+          if(s.payments){
+            Object.entries(s.payments).forEach(([k,p])=>{
+              if(new Date(p.date).toISOString().slice(0,10)===dateStr)
+                remove(ref(db,"students/"+calId+"/payments/"+k));
+            });
+          }
+        }
+      } else {
+        const amount=prompt(dateStr+" 결제 금액을 입력하세요 (원)");
+        if(!amount) return;
+        const amt=Number(amount.replace(/,/g,""));
+        if(!amt) return alert("올바른 금액을 입력해주세요.");
+        const key=push(ref(db,"students/"+calId+"/payments")).key;
+        const ts=new Date(dateStr+"T00:00:00").getTime();
+        update(ref(db,"students/"+calId+"/payments/"+key),{amount:amt,date:ts});
+      }
+    }
+  };
+}
+
+// 문자 전송
+window.sendSMS=function(id){
+  const s=data[id]; if(!s) return;
+  const remain=(s.start&&s.days)?Math.ceil((s.start+s.days*86400000-Date.now())/86400000):null;
+  let msg="";
+  if(s.count<=0) msg=`${s.name}님 안녕하세요 유월화실입니다. 수강권이 모두 소진되었습니다. 그림실력이 도망가기전에 꼭 다시 뵈어요!♥^ㅁ^`;
+  else if(remain!==null&&remain<=7) msg=`${s.name}님 안녕하세요 유월화실입니다. 수강권이 ${s.count}회, 수강기간 ${remain}일 남았습니다. 수강권 소진 전 방문부탁드립니다♥`;
+  else if(remain!==null&&remain<=15) msg=`${s.name}님 안녕하세요 유월화실입니다. 수강권이 ${s.count}회, 수강기간 ${remain}일 남았습니다^^ 빠른 시일내 방문 부탁드립니다♥`;
+  else msg=`${s.name}님 안녕하세요 유월화실입니다. 수강권이 ${s.count}회, 수강기간이 ${remain}일 남았습니다^^ 편한 시간에 방문 부탁드립니다♥`;
+  location.href=`sms:${s.phone}?body=${encodeURIComponent(msg)}`;
+}
+
+// 모달 열기
+window.openModal=function(id){
+  if(!isAdmin){ openCalModal(id); return; }
+  currentId=id; window._calId=id;
+  const s=data[id];
+  document.getElementById("m_name").value=s.name||"";
+  document.getElementById("m_phone").value=s.phone||"";
+  document.getElementById("m_count").value=s.count||0;
+  document.getElementById("m_price").value=s.price||0;
+  const remainDays=(s.start&&s.days)?Math.ceil((s.start+s.days*86400000-Date.now())/86400000):0;
+  document.getElementById("m_days").value=remainDays;
+  document.getElementById("m_memo").value=s.memo||"";
+  renderLogs(s); renderPayments(s);
+  document.getElementById("modal").style.display="block";
+}
+
+window.closeModal=function(e){
+  if(e&&e.target!==document.getElementById("modal")) return;
+  document.getElementById("modal").style.display="none";
+}
+
+window.saveStudent=function(){
+  const newRemain=Number(document.getElementById("m_days").value);
+  update(ref(db,"students/"+currentId),{
+    name:document.getElementById("m_name").value,
+    phone:document.getElementById("m_phone").value,
+    count:Number(document.getElementById("m_count").value),
+    price:Number(document.getElementById("m_price").value),
+    memo:document.getElementById("m_memo").value,
+    start:Date.now(), days:newRemain
+  });
+  closeModal();
+}
+
+window.deleteStudent=function(){
+  if(confirm("삭제?")){ remove(ref(db,"students/"+currentId)); closeModal(); }
+}
+
+window.addPayment=function(){
+  const amount=Number(document.getElementById("payInput").value);
+  if(!amount) return;
+  const key=push(ref(db,"students/"+currentId+"/payments")).key;
+  update(ref(db,"students/"+currentId+"/payments/"+key),{amount,date:Date.now()});
+  document.getElementById("payInput").value="";
+}
+
+window.delPay=function(k){ remove(ref(db,"students/"+currentId+"/payments/"+k)); }
+
+window.delLog=function(date){
+  if(confirm(date+" 출석 기록을 삭제할까요?")){
+    remove(ref(db,"students/"+currentId+"/logs/"+date));
+    update(ref(db,"students/"+currentId),{count:(data[currentId].count||0)+1});
+  }
+}
+
+function renderPayments(s){
+  const el=document.getElementById("m_pay"); el.innerHTML="";
+  if(s.payments){
+    Object.entries(s.payments).sort((a,b)=>b[1].date-a[1].date).forEach(([k,p])=>{
+      el.innerHTML+=`${new Date(p.date).toLocaleDateString()} ${p.amount.toLocaleString()}원 <button onclick="delPay('${k}')">❌</button><br>`;
+    });
+  }
+}
+
+function renderLogs(s){
+  const el=document.getElementById("m_logs"); el.innerHTML="";
+  if(s.logs){
+    Object.keys(s.logs).sort().reverse().forEach(d=>{
+      el.innerHTML+=`${d} <button onclick="delLog('${d}')">❌</button><br>`;
+    });
+  }
+}
+
+function calcMonthTotal(){
+  let total=0;
+  const now=new Date();
+  Object.values(data).forEach(s=>{
+    if(s.payments) Object.values(s.payments).forEach(p=>{
+      const d=new Date(p.date);
+      if(d.getMonth()===now.getMonth()&&d.getFullYear()===now.getFullYear()) total+=p.amount;
+    });
+  });
+  if(isAdmin) document.getElementById("monthTotal").innerText=total.toLocaleString();
+}
+
+window.downloadExcel=function(){
+  const wb=XLSX.utils.book_new();
+  const allDates=new Set();
+  Object.values(data).forEach(s=>{ if(s.logs) Object.keys(s.logs).forEach(d=>allDates.add(d)); });
+  const sortedDates=Array.from(allDates).sort();
+  const logRows=[["이름",...sortedDates]];
+  Object.values(data).forEach(s=>{
+    const row=[s.name||""];
+    sortedDates.forEach(d=>row.push(s.logs&&s.logs[d]?"✓":""));
+    logRows.push(row);
+  });
+  const ws1=XLSX.utils.aoa_to_sheet(logRows);
+  ws1["!cols"]=[{wch:12},...sortedDates.map(()=>({wch:12}))];
+  XLSX.utils.book_append_sheet(wb,ws1,"출석 로그");
+  const now=Date.now();
+  const statusRows=[["이름","남은 횟수","남은 일수","전화번호","메모"]];
+  Object.values(data).forEach(s=>{
+    const remain=(s.start&&s.days)?Math.ceil((s.start+s.days*86400000-now)/86400000):"-";
+    statusRows.push([s.name||"",s.count||0,remain,s.phone||"",s.memo||""]);
+  });
+  const ws2=XLSX.utils.aoa_to_sheet(statusRows);
+  ws2["!cols"]=[{wch:12},{wch:10},{wch:10},{wch:16},{wch:24}];
+  XLSX.utils.book_append_sheet(wb,ws2,"학생 현황");
+  XLSX.writeFile(wb,`출석부_${new Date().toISOString().slice(0,10)}.xlsx`);
+}
+
+function render(){
+  const listEl=document.getElementById("list");
+  listEl.innerHTML="";
+  Object.entries(data).sort((a,b)=>(a[1].name||'').localeCompare(b[1].name||'','ko')).forEach(([id,s])=>{
+    let remain="-";
+    if(s.start&&s.days) remain=Math.ceil((s.start+s.days*86400000-Date.now())/86400000);
+    let smsBtn="";
+    if(isAdmin){
+      if(s.count<=0) smsBtn=`<button class="smsBtn warn7" onclick="sendSMS('${id}')">📩 문자</button>`;
+      else if(remain!=="-"&&remain<=7) smsBtn=`<button class="smsBtn warn7" onclick="sendSMS('${id}')">📩 문자</button>`;
+      else if(remain!=="-"&&remain<=15) smsBtn=`<button class="smsBtn warn15" onclick="sendSMS('${id}')">📩 문자</button>`;
+      else if(remain!=="-"&&remain<=30) smsBtn=`<button class="smsBtn warn30" onclick="sendSMS('${id}')">📩 문자</button>`;
+    }
+    listEl.innerHTML+=`
+      <div class="card">
+        <div class="name" onclick="openModal('${id}')">${s.name}</div>
+        <div class="info">(${s.count}회 / ${remain}일)</div>
+        <div class="right">
+          <button onclick="attend('${id}')">출석</button>
+          ${smsBtn}
+        </div>
+      </div>`;
+  });
+  calcMonthTotal();
+}
+
+onValue(ref(db,"students"),snap=>{
+  data=snap.val()||{};
+  if(calId&&document.getElementById("calModal").style.display==="block"){
+    const s=data[calId];
+    if(s){
+      calLogs=s.logs||{};
+      calPayDays={};
+      if(s.payments) Object.values(s.payments).forEach(p=>{
+        calPayDays[new Date(p.date).toISOString().slice(0,10)]=true;
+      });
+      renderCal();
+    }
+  }
+  render();
+});
+
+</script>
+</body>
+</html>
